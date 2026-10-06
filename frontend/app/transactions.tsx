@@ -1,0 +1,29 @@
+import { Picker } from '@react-native-picker/picker';
+import { useEffect, useState } from 'react';
+import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
+import { Button } from '../src/components/Button';
+import { Field } from '../src/components/Field';
+import { Navigation } from '../src/components/Navigation';
+import { Card, Header, Label, Muted, Screen } from '../src/components/Screen';
+import { colors, spacing } from '../src/constants/theme';
+import { api } from '../src/lib/api';
+import { notifyAttention } from '../src/lib/notifications';
+import type { AppState, Transaction } from '../src/lib/types';
+
+const categories = ['Food', 'Transport', 'Housing', 'Study', 'Bills', 'Health', 'Other'];
+const money = (value: number) => `RM${value.toFixed(2)}`;
+
+export default function Transactions() {
+  const [state, setState] = useState<AppState | null>(null);
+  const [amount, setAmount] = useState(''); const [merchant, setMerchant] = useState(''); const [category, setCategory] = useState('Food'); const [income, setIncome] = useState(false); const [recurring, setRecurring] = useState(false); const [showForm, setShowForm] = useState(false); const [busy, setBusy] = useState(false);
+  async function load() { try { setState(await api.state()); } catch (e) { Alert.alert('Could not load transactions', e instanceof Error ? e.message : 'Start the backend and try again.'); } }
+  useEffect(() => { load(); }, []);
+  async function add() { const numeric = Number(amount); if (!numeric || numeric <= 0) return Alert.alert('Enter an amount', 'The amount must be greater than zero.'); setBusy(true); try { const created = await api.createTransaction({ occurred_at: new Date().toISOString(), amount: numeric, direction: income ? 'income' : 'expense', merchant, category, recurring }); const next = await api.state(); setState(next); setAmount(''); setMerchant(''); setShowForm(false); const anomaly = next.anomalies.find((x) => x.transaction_id === created.id && x.is_review); if (anomaly && next.settings.notifications_enabled) await notifyAttention('Review a recent transaction', anomaly.reason); } catch (e) { Alert.alert('Could not save transaction', e instanceof Error ? e.message : 'Try again.'); } finally { setBusy(false); } }
+  async function feedback(t: Transaction, action: 'normal' | 'change_category' | 'flag_correction' | 'snoozed') { await api.feedback({ item_type: 'anomaly', item_id: String(t.id), action }); await load(); Alert.alert('Response recorded', 'Your choice is saved as feedback. It does not automatically retrain the model.'); }
+  if (!state) return <Screen><Header title="Transactions" subtitle="Loading your manually entered spending…" /></Screen>;
+  const anomalyMap = new Map(state.anomalies.map((x) => [x.transaction_id, x]));
+  return <><Screen><Header eyebrow={`${state.transactions.length} entries`} title="Your transactions" subtitle="Add entries manually. Review signals are designed to be questioned, corrected, or snoozed." />{!showForm ? <Button onPress={() => setShowForm(true)}>＋ Add transaction</Button> : <Card tone="blue"><Label>New transaction</Label><Field label="Amount (RM)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" /><Field label="Merchant description (optional)" value={merchant} onChangeText={setMerchant} placeholder="Campus cafe" /><Label>Category</Label><View style={styles.picker}><Picker selectedValue={category} onValueChange={setCategory}>{categories.map((x) => <Picker.Item key={x} label={x} value={x} />)}</Picker></View><View style={styles.row}><View style={styles.flex}><Label>Income</Label><Muted>Turn on only for money received.</Muted></View><Switch value={income} onValueChange={setIncome} trackColor={{ true: colors.green }} /></View><View style={styles.row}><View style={styles.flex}><Label>Recurring commitment</Label><Muted>Mark rent, bills, or subscriptions you expect again.</Muted></View><Switch value={recurring} onValueChange={setRecurring} trackColor={{ true: colors.blue }} /></View><View style={styles.actions}><Button onPress={add} disabled={busy}>{busy ? 'Saving…' : 'Save entry'}</Button><Button variant="quiet" onPress={() => setShowForm(false)}>Cancel</Button></View></Card>}{state.transactions.map((t) => { const anomaly = anomalyMap.get(t.id); return <Card key={t.id} tone={anomaly?.is_review ? 'gold' : 'default'}><View style={styles.row}><View style={styles.flex}><Text style={styles.merchant}>{t.merchant || t.category}</Text><Muted>{new Date(t.occurred_at).toLocaleDateString()} · {t.category}{t.recurring ? ' · recurring' : ''}</Muted></View><Text style={[styles.amount, t.direction === 'income' && { color: colors.green }]}>{t.direction === 'income' ? '+' : '-'}{money(t.amount)}</Text></View>{anomaly?.is_review ? <View style={styles.review}><Label>Review signal · score {anomaly.anomaly_score.toFixed(2)}</Label><Muted>{anomaly.reason}</Muted><View style={styles.actions}><Button variant="secondary" onPress={() => feedback(t, 'normal')}>This is normal</Button><Button variant="quiet" onPress={() => feedback(t, 'change_category')}>Change category</Button></View><View style={styles.actions}><Button variant="quiet" onPress={() => feedback(t, 'flag_correction')}>Flag correction</Button><Button variant="quiet" onPress={() => feedback(t, 'snoozed')}>Snooze similar</Button></View></View> : null}</Card>; })}</Screen><Navigation /></>;
+}
+
+const styles = StyleSheet.create({ picker: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden' }, row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, flex: { flex: 1, gap: 3 }, actions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }, merchant: { color: colors.navy, fontSize: 16, fontWeight: '800' }, amount: { color: colors.red, fontSize: 16, fontWeight: '900' }, review: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, marginTop: spacing.sm, gap: spacing.sm } });
+
