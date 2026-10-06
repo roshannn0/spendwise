@@ -21,7 +21,7 @@ __pycache__/
 *.sqlite3
 backend/data/*
 !backend/data/.gitkeep
-output/pdf/
+output/
 docs/
 frontend/.expo/
 frontend/node_modules/
