@@ -2,13 +2,14 @@
   "name": "predictive-budgeting-mobile",
   "version": "1.0.0",
   "private": true,
-  "packageManager": "pnpm@11.25.0",
   "main": "expo-router/entry",
   "scripts": {
-    "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
-    "lint": "expo lint",
+    "start": "npx --no-install expo start",
+    "start:lan": "npx --no-install expo start --lan --clear",
+    "start:tunnel": "npx --no-install expo start --tunnel --clear",
+    "android": "npx --no-install expo start --android",
+    "ios": "npx --no-install expo start --ios",
+    "lint": "npx --no-install expo lint",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

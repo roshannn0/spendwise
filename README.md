@@ -33,6 +33,32 @@ An explainable AI predictive budgeting prototype for university students.
 
 6. Press `a` for an Android emulator or scan the QR code with Expo Go. For a physical phone, set `EXPO_PUBLIC_API_URL` in `frontend/.env` to the computer's LAN IP.
 
+## Running on restrictive campus Wi-Fi
+
+Campus networks often block direct device-to-device connections. Use the Expo tunnel for the JavaScript bundle:
+
+```powershell
+cd frontend
+npm run start:tunnel
+```
+
+Scan the tunnel QR code in Expo Go. Keep the backend running with Docker in a separate terminal.
+
+Before opening the app, test the backend from the iPhone browser using the Wi-Fi IPv4 address of this computer:
+
+```text
+http://<computer-wifi-ip>:8000/api/health
+```
+
+The page must return JSON containing `"status":"ok"`. If this page times out on campus Wi-Fi, the university is blocking device-to-device traffic. Expo's tunnel can load the app bundle, but it cannot make the private FastAPI address reachable; use the personal-hotspot network or a separate approved backend tunnel in that case.
+
+For ordinary home Wi-Fi or a personal hotspot, use LAN mode instead:
+
+```powershell
+cd frontend
+npm run start:lan
+```
+
 Read the handbook before changing the architecture or adding authentication.
 
 ## Prototype boundaries

@@ -10,7 +10,14 @@
     {
       "label": "Start Expo",
       "type": "shell",
-      "command": "npx --no-install expo start --lan",
+      "command": "npm run start:lan",
+      "options": { "cwd": "${workspaceFolder}/frontend" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Expo for campus Wi-Fi",
+      "type": "shell",
+      "command": "npm run start:tunnel",
       "options": { "cwd": "${workspaceFolder}/frontend" },
       "problemMatcher": []
     },
