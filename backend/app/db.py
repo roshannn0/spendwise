@@ -24,10 +24,13 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def ensure_legacy_auth_columns() -> None:
-    """Add authentication columns when upgrading an existing demo database."""
+    """Add columns introduced after the first prototype database was created."""
     columns = {column["name"] for column in inspect(engine).get_columns("users")}
     with engine.begin() as connection:
         if "email" not in columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN email VARCHAR(255)"))
         if "password_hash" not in columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255)"))
+        budget_columns = {column["name"] for column in inspect(engine).get_columns("budgets")}
+        if "cadence" not in budget_columns:
+            connection.execute(text("ALTER TABLE budgets ADD COLUMN cadence VARCHAR(16) DEFAULT 'monthly'"))

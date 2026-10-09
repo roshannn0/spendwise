@@ -61,6 +61,10 @@ npm run start:lan
 
 Read the handbook before changing the architecture or adding authentication.
 
+## Active budget behavior
+
+Spendwise keeps one active recurring budget per user. Choose a monthly or weekly cadence during onboarding, then change the amount or cadence later from Settings. The active period advances automatically, and the dashboard graph, forecast, missions, Entries screen, anomaly review, and insights all use entries from that same active budget period. Older entries remain historical data and are not counted in a new period.
+
 ## Prototype boundaries
 
 This version uses one local demo user. It does not connect to banks or execute payments. Model output is decision support, not financial advice. Anomaly scores are review signals, not fraud decisions.

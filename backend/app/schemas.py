@@ -24,6 +24,12 @@ class SettingsUpdate(BaseModel):
     consent_given: bool | None = None
 
 
+class BudgetUpdate(BaseModel):
+    monthly_limit: float = Field(gt=0)
+    cadence: Literal["monthly", "weekly"] = "monthly"
+    categories: dict[str, float] | None = None
+
+
 class AuthRegister(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     email: str = Field(min_length=5, max_length=255)
@@ -51,6 +57,7 @@ class AuthResponse(BaseModel):
 class BudgetCreate(BaseModel):
     period_start: date
     period_end: date
+    cadence: Literal["monthly", "weekly"] = "monthly"
     monthly_limit: float = Field(gt=0)
     categories: dict[str, float] = Field(default_factory=dict)
     income_cadence: str | None = None
@@ -62,6 +69,7 @@ class BudgetRead(BaseModel):
     id: int
     period_start: date
     period_end: date
+    cadence: Literal["monthly", "weekly"]
     monthly_limit: float
     categories: dict[str, float]
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import random
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -30,7 +31,34 @@ def get_user(db: Session, user_id: str | None = None) -> AppUser:
 
 def current_budget(db: Session, user_id: str | None = None) -> Budget | None:
     user_id = user_id or settings.demo_user_id
-    return db.scalar(select(Budget).where(Budget.user_id == user_id).order_by(Budget.created_at.desc()))
+    budget = db.scalar(select(Budget).where(Budget.user_id == user_id).order_by(Budget.created_at.desc()))
+    if budget:
+        refresh_budget_period(db, budget)
+    return budget
+
+
+def period_for_cadence(cadence: str, today: date | None = None) -> tuple[date, date]:
+    """Return the current calendar month or Monday-Sunday budget period."""
+    today = today or date.today()
+    if cadence == "weekly":
+        start = today - timedelta(days=today.weekday())
+        return start, start + timedelta(days=6)
+    start = today.replace(day=1)
+    end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    return start, end
+
+
+def refresh_budget_period(db: Session, budget: Budget) -> Budget:
+    """Keep one recurring budget aligned to the current month or week."""
+    cadence = budget.cadence or "monthly"
+    start, end = period_for_cadence(cadence)
+    if budget.cadence != cadence or budget.period_start != start or budget.period_end != end:
+        budget.cadence = cadence
+        budget.period_start = start
+        budget.period_end = end
+        db.commit()
+        db.refresh(budget)
+    return budget
 
 
 def transaction_read(t: Transaction) -> dict[str, Any]:
@@ -38,7 +66,7 @@ def transaction_read(t: Transaction) -> dict[str, Any]:
 
 
 def budget_read(b: Budget) -> dict[str, Any]:
-    return {"id": b.id, "period_start": b.period_start, "period_end": b.period_end, "monthly_limit": b.monthly_limit, "categories": b.categories or {}}
+    return {"id": b.id, "period_start": b.period_start, "period_end": b.period_end, "cadence": b.cadence or "monthly", "monthly_limit": b.monthly_limit, "categories": b.categories or {}}
 
 
 def settings_read(user: AppUser) -> dict[str, Any]:
@@ -50,7 +78,8 @@ def seed_demo(db: Session) -> None:
     if current_budget(db) or db.scalar(select(Transaction).where(Transaction.user_id == user.id)):
         return
     today = date.today()
-    budget = Budget(user_id=user.id, period_start=today.replace(day=1), period_end=(today.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1), monthly_limit=1700, categories=DEFAULT_CATEGORIES)
+    period_start, period_end = period_for_cadence("monthly", today)
+    budget = Budget(user_id=user.id, period_start=period_start, period_end=period_end, cadence="monthly", monthly_limit=1700, categories=DEFAULT_CATEGORIES)
     db.add(budget)
     db.flush()
     user.income_cadence = "monthly"
@@ -89,6 +118,17 @@ def trajectory(db: Session, user_id: str, budget: Budget | None, transactions: l
     return points
 
 
+def active_transactions(budget: Budget | None, transactions: list[Transaction]) -> list[Transaction]:
+    """Return only entries belonging to the currently active recurring budget."""
+    if not budget:
+        return []
+    return [
+        transaction for transaction in transactions
+        if transaction.budget_id == budget.id
+        and budget.period_start <= transaction.occurred_at.date() <= budget.period_end
+    ]
+
+
 def gamification(transactions: list[Transaction], budget: Budget | None) -> dict[str, Any]:
     expense_count = sum(1 for t in transactions if t.direction == "expense")
     recurring_count = sum(1 for t in transactions if t.recurring)
@@ -104,7 +144,8 @@ def gamification(transactions: list[Transaction], budget: Budget | None) -> dict
 def app_state(db: Session, user_id: str | None = None) -> dict[str, Any]:
     user = get_user(db, user_id)
     budget = current_budget(db, user.id)
-    transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id).order_by(Transaction.occurred_at.desc())))
+    all_transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id).order_by(Transaction.occurred_at.desc())))
+    transactions = active_transactions(budget, all_transactions)
     forecast_result = None
     anomaly_result: list[dict[str, Any]] = []
     recommendation_result = None

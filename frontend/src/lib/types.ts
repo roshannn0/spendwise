@@ -11,7 +11,7 @@ export type Forecast = {
   model_version: string; generated_at: string;
 };
 export type AppState = {
-  budget: { id: number; period_start: string; period_end: string; monthly_limit: number; categories: Record<string, number> } | null;
+  budget: { id: number; period_start: string; period_end: string; cadence: 'monthly' | 'weekly'; monthly_limit: number; categories: Record<string, number> } | null;
   budget_status: { spent_to_date: number; remaining_budget: number; percent_used: number; status: string } | null;
   forecast: Forecast | null;
   anomalies: { transaction_id: number; anomaly_score: number; is_review: boolean; reason: string; model_version: string }[];

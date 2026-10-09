@@ -42,6 +42,7 @@ export const api = {
   logout: async () => { try { await request('/auth/logout', { method: 'POST' }); } finally { await AsyncStorage.removeItem(TOKEN_KEY); } },
   state: () => request<AppState>('/state'),
   createBudget: (payload: object) => request('/budgets', { method: 'POST', body: JSON.stringify(payload) }),
+  updateBudget: (payload: object) => request('/budget', { method: 'PUT', body: JSON.stringify(payload) }),
   createTransaction: (payload: object) => request<Transaction>('/transactions', { method: 'POST', body: JSON.stringify(payload) }),
   settings: (payload: object) => request<AppState['settings']>('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   feedback: (payload: object) => request('/feedback', { method: 'POST', body: JSON.stringify(payload) }),

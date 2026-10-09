@@ -43,6 +43,7 @@ class Budget(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     period_start: Mapped[date] = mapped_column(Date)
     period_end: Mapped[date] = mapped_column(Date)
+    cadence: Mapped[str] = mapped_column(String(16), default="monthly", server_default="monthly")
     monthly_limit: Mapped[float] = mapped_column(Float)
     categories: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)

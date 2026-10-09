@@ -13,8 +13,8 @@ from .config import settings
 from .db import Base, engine, ensure_legacy_auth_columns, get_db
 from .ml import anomalies, forecast
 from .models import AppUser, Budget, Feedback, Transaction
-from .schemas import AuthLogin, AuthRegister, AuthResponse, BudgetCreate, FeedbackCreate, SettingsUpdate, TransactionCreate
-from .services import app_state, budget_read, clear_user_data, current_budget, get_user, seed_demo, settings_read, transaction_read
+from .schemas import AuthLogin, AuthRegister, AuthResponse, BudgetCreate, BudgetUpdate, FeedbackCreate, SettingsUpdate, TransactionCreate
+from .services import active_transactions, app_state, budget_read, clear_user_data, current_budget, get_user, period_for_cadence, seed_demo, settings_read, transaction_read
 
 
 @asynccontextmanager
@@ -113,15 +113,42 @@ def list_budgets(authorization: Annotated[str | None, Header()] = None, db: Sess
 @app.post("/api/budgets")
 def create_budget(payload: BudgetCreate, authorization: Annotated[str | None, Header()] = None, db: Session = Depends(get_db)):
     user = current_user(db, authorization)
-    if payload.period_end < payload.period_start:
-        raise HTTPException(400, "The budget end date must be after the start date.")
     if sum(payload.categories.values()) > payload.monthly_limit * 1.05:
         raise HTTPException(400, "Category limits cannot be substantially higher than the monthly budget.")
+    period_start, period_end = period_for_cadence(payload.cadence)
     user.income_cadence = payload.income_cadence
     user.income_amount = payload.income_amount
     user.consent_given = payload.consent_given
-    budget = Budget(user_id=user.id, period_start=payload.period_start, period_end=payload.period_end, monthly_limit=payload.monthly_limit, categories=payload.categories)
-    db.add(budget)
+    budget = current_budget(db, user.id)
+    if budget:
+        budget.period_start = period_start
+        budget.period_end = period_end
+        budget.cadence = payload.cadence
+        budget.monthly_limit = payload.monthly_limit
+        budget.categories = payload.categories
+    else:
+        budget = Budget(user_id=user.id, period_start=period_start, period_end=period_end, cadence=payload.cadence, monthly_limit=payload.monthly_limit, categories=payload.categories)
+        db.add(budget)
+    db.commit()
+    db.refresh(budget)
+    return budget_read(budget)
+
+
+@app.put("/api/budget")
+def update_budget(payload: BudgetUpdate, authorization: Annotated[str | None, Header()] = None, db: Session = Depends(get_db)):
+    user = current_user(db, authorization)
+    budget = current_budget(db, user.id)
+    if not budget:
+        raise HTTPException(404, "Create a budget before changing its settings.")
+    if payload.categories is not None and sum(payload.categories.values()) > payload.monthly_limit * 1.05:
+        raise HTTPException(400, "Category limits cannot be substantially higher than the budget amount.")
+    period_start, period_end = period_for_cadence(payload.cadence)
+    budget.period_start = period_start
+    budget.period_end = period_end
+    budget.cadence = payload.cadence
+    budget.monthly_limit = payload.monthly_limit
+    if payload.categories is not None:
+        budget.categories = payload.categories
     db.commit()
     db.refresh(budget)
     return budget_read(budget)
@@ -130,7 +157,9 @@ def create_budget(payload: BudgetCreate, authorization: Annotated[str | None, He
 @app.get("/api/transactions")
 def list_transactions(authorization: Annotated[str | None, Header()] = None, db: Session = Depends(get_db)):
     user = current_user(db, authorization)
-    return [transaction_read(x) for x in db.scalars(select(Transaction).where(Transaction.user_id == user.id).order_by(Transaction.occurred_at.desc()))]
+    budget = current_budget(db, user.id)
+    transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id).order_by(Transaction.occurred_at.desc())))
+    return [transaction_read(x) for x in active_transactions(budget, transactions)]
 
 
 @app.post("/api/transactions")
@@ -155,6 +184,7 @@ def get_forecast(authorization: Annotated[str | None, Header()] = None, db: Sess
     if not budget:
         raise HTTPException(404, "No budget exists yet.")
     transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id)))
+    transactions = active_transactions(budget, transactions)
     result = forecast(budget, transactions, user.income_amount)
     result.pop("snapshot", None)
     return result
@@ -167,6 +197,7 @@ def get_anomalies(authorization: Annotated[str | None, Header()] = None, db: Ses
     if not budget:
         return []
     transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id)))
+    transactions = active_transactions(budget, transactions)
     return anomalies(transactions, budget)
 
 

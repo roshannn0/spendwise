@@ -126,7 +126,7 @@ def forecast(budget: Any, transactions: list[Any], income_amount: float | None) 
             model_used = "xgboost"
         except Exception:
             model_used = "run-rate-baseline"
-    reliability = "Sparse history" if snapshot["transaction_count"] < 6 else ("Building confidence" if snapshot["transaction_count"] < 12 else "Established history")
+    reliability = "Early history" if snapshot["transaction_count"] < 6 else ("Building confidence" if snapshot["transaction_count"] < 12 else "Established history")
     difference = prediction - snapshot["budget_limit"]
     status = "likely_exceeded" if difference > 0 else ("near_limit" if difference > -snapshot["budget_limit"] * 0.1 else "on_track")
     explanation = (
@@ -202,4 +202,3 @@ def recommendation(forecast_result: dict[str, Any]) -> dict[str, Any] | None:
         f"There are {forecast_result['days_remaining']} days left in this period.",
     ]
     return {"id": "recommendation-current", "category": category, "severity": severity, "message": message, "rationale": rationale, "actions": ["accepted", "dismissed", "unhelpful", "snoozed"]}
-

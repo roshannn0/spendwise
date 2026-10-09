@@ -21,9 +21,9 @@ def test_forecast_contains_budget_comparison():
     assert result["budget_status"] in {"on_track", "near_limit", "likely_exceeded"}
 
 
-def test_sparse_history_is_labeled():
+def test_early_history_is_labeled():
     result = forecast(make_budget(), make_transactions(2), None)
-    assert result["reliability"] == "Sparse history"
+    assert result["reliability"] == "Early history"
 
 
 def test_anomaly_output_is_review_signal():
@@ -36,4 +36,3 @@ def test_recommendation_is_optional_when_over_budget():
     result = forecast(make_budget(), [SimpleNamespace(id=i, occurred_at=datetime.now(timezone.utc), amount=160, direction="expense", category="Food", recurring=False) for i in range(8)], None)
     rec = recommendation(result)
     assert rec is None or rec["category"] == "Food"
-
