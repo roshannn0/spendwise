@@ -83,6 +83,15 @@ class TransactionCreate(BaseModel):
     recurring: bool = False
 
 
+class TransactionUpdate(BaseModel):
+    occurred_at: datetime | None = None
+    amount: float | None = Field(default=None, gt=0)
+    direction: Literal["expense", "income"] | None = None
+    merchant: str | None = Field(default=None, max_length=120)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    recurring: bool | None = None
+
+
 class TransactionRead(BaseModel):
     id: int
     occurred_at: datetime

@@ -13,7 +13,7 @@ from .config import settings
 from .db import Base, engine, ensure_legacy_auth_columns, get_db
 from .ml import anomalies, forecast
 from .models import AppUser, Budget, Feedback, Transaction
-from .schemas import AuthLogin, AuthRegister, AuthResponse, BudgetCreate, BudgetUpdate, FeedbackCreate, SettingsUpdate, TransactionCreate
+from .schemas import AuthLogin, AuthRegister, AuthResponse, BudgetCreate, BudgetUpdate, FeedbackCreate, SettingsUpdate, TransactionCreate, TransactionUpdate
 from .services import active_transactions, app_state, budget_read, clear_user_data, current_budget, get_user, period_for_cadence, seed_demo, settings_read, transaction_read
 
 
@@ -175,6 +175,36 @@ def create_transaction(payload: TransactionCreate, authorization: Annotated[str 
     db.commit()
     db.refresh(t)
     return transaction_read(t)
+
+
+@app.put("/api/transactions/{transaction_id}")
+def update_transaction(transaction_id: int, payload: TransactionUpdate, authorization: Annotated[str | None, Header()] = None, db: Session = Depends(get_db)):
+    user = current_user(db, authorization)
+    budget = current_budget(db, user.id)
+    if not budget:
+        raise HTTPException(404, "No active budget exists.")
+    transaction = db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user.id))
+    if not transaction or transaction.budget_id != budget.id:
+        raise HTTPException(404, "That transaction is not in the active budget period.")
+    if payload.occurred_at is not None and (payload.occurred_at.date() < budget.period_start or payload.occurred_at.date() > budget.period_end):
+        raise HTTPException(400, "Transaction date must be inside the current budget period.")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(transaction, field, value.strip() if isinstance(value, str) and field in {"merchant", "category"} else value)
+    db.commit()
+    db.refresh(transaction)
+    return transaction_read(transaction)
+
+
+@app.delete("/api/transactions/{transaction_id}")
+def delete_transaction(transaction_id: int, authorization: Annotated[str | None, Header()] = None, db: Session = Depends(get_db)):
+    user = current_user(db, authorization)
+    budget = current_budget(db, user.id)
+    transaction = db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user.id))
+    if not transaction or not budget or transaction.budget_id != budget.id:
+        raise HTTPException(404, "That transaction is not in the active budget period.")
+    db.delete(transaction)
+    db.commit()
+    return {"deleted": True, "transaction_id": transaction_id}
 
 
 @app.get("/api/forecast")

@@ -11,7 +11,7 @@
     "newArchEnabled": true,
     "ios": { "supportsTablet": true, "bundleIdentifier": "com.sunway.spendwise" },
     "android": { "package": "com.sunway.spendwise" },
-    "plugins": ["expo-router", "expo-notifications"],
+    "plugins": ["expo-router", ["expo-notifications", { "icon": "./assets/spendwise-notification-icon.png", "color": "#3965FA", "defaultChannel": "budget-attention" }]],
     "experiments": { "typedRoutes": true }
   }
 }

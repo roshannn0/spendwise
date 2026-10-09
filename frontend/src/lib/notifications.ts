@@ -20,6 +20,5 @@ export async function prepareNotifications() {
 export async function notifyAttention(title: string, body: string) {
   const allowed = await prepareNotifications();
   if (!allowed) return;
-  await Notifications.scheduleNotificationAsync({ content: { title, body, data: { screen: 'dashboard' } }, trigger: null });
+  await Notifications.scheduleNotificationAsync({ content: { title, body, color: '#3965FA', data: { screen: 'dashboard' }, ...(Platform.OS === 'android' ? { channelId: 'budget-attention' } : {}) }, trigger: null });
 }
-

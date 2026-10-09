@@ -51,7 +51,10 @@ export function TrajectoryChart({ points }: { points: AppState['trajectory'] }) 
       <View style={[styles.budgetLine, { top: chart.budgetY, width: width - horizontalPadding * 2, left: horizontalPadding }]} />
       <Text style={styles.budgetLabel}>BUDGET RM{Math.round(points[0].budget_limit)}</Text>
       {chart.lines.map((line, index) => <View key={`line-${index}`} style={[styles.line, { left: line.left, top: line.top, width: line.length, transform: [{ rotate: `${line.angle}rad` }] }]} />)}
-      {chart.dots.map((point, index) => <View key={`dot-${index}`} style={[styles.dot, point.sourceIndex === selectedIndex && styles.selectedDot, { left: point.x - 6, top: point.y - 6 }]} />)}
+      {chart.dots.map((point, index) => {
+        const selected = point.sourceIndex === selectedIndex;
+        return <Pressable key={`dot-${index}`} accessibilityRole="button" accessibilityLabel={`Select spending on ${displayDate(points[point.sourceIndex].date)}`} onPress={() => setSelectedIndex(point.sourceIndex)} style={[styles.pointTouch, { left: point.x - 20, top: point.y - 20 }]}><View style={[styles.dot, selected && styles.selectedDot]} /></Pressable>;
+      })}
       <Text style={styles.axisStart}>{points[0].date.slice(5)}</Text>
       <Text style={styles.axisEnd}>{points[points.length - 1].date.slice(5)}</Text>
       <Text style={styles.tapHint}>Tap a point for details</Text>
@@ -69,8 +72,9 @@ const styles = StyleSheet.create({
   budgetLine: { position: 'absolute', height: 1, borderTopWidth: 2, borderStyle: 'dashed', borderColor: colors.red },
   budgetLabel: { position: 'absolute', right: 10, top: 5, color: colors.redDark, fontSize: 10, fontWeight: '900' },
   line: { position: 'absolute', height: 4, backgroundColor: colors.blue, borderRadius: 4, transformOrigin: 'left center' },
-  dot: { position: 'absolute', width: 12, height: 12, borderRadius: 6, backgroundColor: colors.blue, borderWidth: 2, borderColor: colors.card },
-  selectedDot: { width: 18, height: 18, borderRadius: 9, left: -9, top: -9, borderWidth: 3, borderColor: colors.navy },
+  pointTouch: { position: 'absolute', width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  dot: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.blue, borderWidth: 2, borderColor: colors.card },
+  selectedDot: { width: 20, height: 20, borderRadius: 10, borderWidth: 3, borderColor: colors.navy },
   axisStart: { position: 'absolute', bottom: 5, left: 8, color: colors.muted, fontSize: 11, fontWeight: '700' },
   axisEnd: { position: 'absolute', bottom: 5, right: 8, color: colors.muted, fontSize: 11, fontWeight: '700' },
   tapHint: { position: 'absolute', bottom: 5, alignSelf: 'center', color: colors.muted, fontSize: 10, fontWeight: '700' },

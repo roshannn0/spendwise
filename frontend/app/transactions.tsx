@@ -1,6 +1,6 @@
 import { Picker } from '@react-native-picker/picker';
-import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Animated, PanResponder, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Button } from '../src/components/Button';
 import { Field } from '../src/components/Field';
 import { Navigation } from '../src/components/Navigation';
@@ -12,18 +12,186 @@ import type { AppState, Transaction } from '../src/lib/types';
 
 const categories = ['Food', 'Transport', 'Housing', 'Study', 'Bills', 'Health', 'Other'];
 const money = (value: number) => `RM${value.toFixed(2)}`;
+const today = () => new Date().toISOString().slice(0, 10);
+
+function SwipeableTransaction({
+  transaction,
+  anomaly,
+  onEdit,
+  onDelete,
+  onFeedback,
+}: {
+  transaction: Transaction;
+  anomaly?: AppState['anomalies'][number];
+  onEdit: () => void;
+  onDelete: () => void;
+  onFeedback: (action: 'normal' | 'change_category' | 'flag_correction' | 'snoozed') => void;
+}) {
+  const translateX = useRef(new Animated.Value(0)).current;
+  const openRef = useRef(false);
+  const startOffset = useRef(0);
+  const actionWidth = 148;
+
+  function settle(open: boolean) {
+    openRef.current = open;
+    Animated.spring(translateX, { toValue: open ? -actionWidth : 0, useNativeDriver: true, tension: 80, friction: 10 }).start();
+  }
+
+  const responder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 3 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 0.75,
+    onPanResponderGrant: () => {
+      translateX.stopAnimation((value) => { startOffset.current = value; });
+    },
+    onPanResponderMove: (_, gesture) => {
+      const next = Math.max(-actionWidth, Math.min(0, startOffset.current + gesture.dx));
+      translateX.setValue(next);
+    },
+    onPanResponderRelease: (_, gesture) => {
+      const next = startOffset.current + gesture.dx;
+      settle(next < -12 || gesture.vx < -0.15);
+    },
+    onPanResponderTerminate: () => settle(openRef.current),
+  })).current;
+
+  return <View style={styles.swipeShell}>
+    <View style={styles.swipeActions}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Edit transaction" onPress={() => { settle(false); onEdit(); }} style={[styles.swipeAction, styles.editAction]}><Text style={styles.swipeActionText}>Edit</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Delete transaction" onPress={() => { settle(false); onDelete(); }} style={[styles.swipeAction, styles.deleteAction]}><Text style={styles.swipeActionText}>Delete</Text></Pressable>
+    </View>
+    <Animated.View {...responder.panHandlers} style={{ transform: [{ translateX }] }}>
+      <Pressable onPress={() => { if (openRef.current) settle(false); }} style={styles.entryPanel}>
+      <Card key={transaction.id} tone={anomaly?.is_review ? 'gold' : 'default'}>
+        <View style={styles.row}><View style={styles.flex}><Text style={styles.merchant}>{transaction.merchant || transaction.category}</Text><Muted>{new Date(transaction.occurred_at).toLocaleDateString()} · {transaction.category}{transaction.recurring ? ' · recurring' : ''}</Muted></View><Text style={[styles.amount, transaction.direction === 'income' && { color: colors.green }]}>{transaction.direction === 'income' ? '+' : '-'}{money(transaction.amount)}</Text></View>
+        {anomaly?.is_review ? <View style={styles.review}><Label>Review signal · score {anomaly.anomaly_score.toFixed(2)}</Label><Muted>{anomaly.reason}</Muted><View style={styles.actions}><Button variant="secondary" onPress={() => onFeedback('normal')}>This is normal</Button><Button variant="quiet" onPress={() => onFeedback('change_category')}>Change category</Button></View><View style={styles.actions}><Button variant="quiet" onPress={() => onFeedback('flag_correction')}>Flag correction</Button><Button variant="quiet" onPress={() => onFeedback('snoozed')}>Snooze similar</Button></View></View> : null}
+      </Card>
+      </Pressable>
+    </Animated.View>
+  </View>;
+}
 
 export default function Transactions() {
   const [state, setState] = useState<AppState | null>(null);
-  const [amount, setAmount] = useState(''); const [merchant, setMerchant] = useState(''); const [category, setCategory] = useState('Food'); const [income, setIncome] = useState(false); const [recurring, setRecurring] = useState(false); const [showForm, setShowForm] = useState(false); const [busy, setBusy] = useState(false);
-  async function load() { try { setState(await api.state()); } catch (e) { Alert.alert('Could not load transactions', e instanceof Error ? e.message : 'Start the backend and try again.'); } }
+  const [amount, setAmount] = useState('');
+  const [merchant, setMerchant] = useState('');
+  const [category, setCategory] = useState('Food');
+  const [entryDate, setEntryDate] = useState(today());
+  const [income, setIncome] = useState(false);
+  const [recurring, setRecurring] = useState(false);
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      setState(await api.state());
+    } catch (e) {
+      Alert.alert('Could not load transactions', e instanceof Error ? e.message : 'Start the backend and try again.');
+    }
+  }
+
   useEffect(() => { load(); }, []);
-  async function add() { const numeric = Number(amount); if (!numeric || numeric <= 0) return Alert.alert('Enter an amount', 'The amount must be greater than zero.'); setBusy(true); try { const created = await api.createTransaction({ occurred_at: new Date().toISOString(), amount: numeric, direction: income ? 'income' : 'expense', merchant, category, recurring }); const next = await api.state(); setState(next); setAmount(''); setMerchant(''); setShowForm(false); const anomaly = next.anomalies.find((x) => x.transaction_id === created.id && x.is_review); if (anomaly && next.settings.notifications_enabled) await notifyAttention('Review a recent transaction', anomaly.reason); } catch (e) { Alert.alert('Could not save transaction', e instanceof Error ? e.message : 'Try again.'); } finally { setBusy(false); } }
-  async function feedback(t: Transaction, action: 'normal' | 'change_category' | 'flag_correction' | 'snoozed') { await api.feedback({ item_type: 'anomaly', item_id: String(t.id), action }); await load(); Alert.alert('Response recorded', 'Your choice is saved as feedback. It does not automatically retrain the model.'); }
+
+  function resetForm() {
+    setAmount('');
+    setMerchant('');
+    setCategory('Food');
+    setEntryDate(today());
+    setIncome(false);
+    setRecurring(false);
+    setEditing(null);
+    setShowForm(false);
+  }
+
+  function openEdit(transaction: Transaction) {
+    setEditing(transaction);
+    setAmount(String(transaction.amount));
+    setMerchant(transaction.merchant);
+    setCategory(transaction.category);
+    setEntryDate(transaction.occurred_at.slice(0, 10));
+    setIncome(transaction.direction === 'income');
+    setRecurring(transaction.recurring);
+    setShowForm(true);
+  }
+
+  async function save() {
+    const numeric = Number(amount);
+    if (!numeric || numeric <= 0) return Alert.alert('Enter an amount', 'The amount must be greater than zero.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate) || Number.isNaN(new Date(`${entryDate}T12:00:00`).getTime())) {
+      return Alert.alert('Enter a valid date', 'Use the format YYYY-MM-DD, for example 2026-10-09.');
+    }
+    setBusy(true);
+    try {
+      const payload = { occurred_at: `${entryDate}T12:00:00.000Z`, amount: numeric, direction: income ? 'income' : 'expense', merchant, category, recurring };
+      const saved = editing ? await api.updateTransaction(editing.id, payload) : await api.createTransaction(payload);
+      const next = await api.state();
+      setState(next);
+      resetForm();
+      const anomaly = next.anomalies.find((x) => x.transaction_id === saved.id && x.is_review);
+      if (anomaly && next.settings.notifications_enabled) await notifyAttention('Review a recent transaction', anomaly.reason);
+    } catch (e) {
+      Alert.alert(editing ? 'Could not update transaction' : 'Could not save transaction', e instanceof Error ? e.message : 'Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function remove(transaction: Transaction) {
+    Alert.alert('Delete transaction?', `Remove ${money(transaction.amount)} from ${transaction.merchant || transaction.category}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await api.deleteTransaction(transaction.id);
+            await load();
+          } catch (e) {
+            Alert.alert('Could not delete transaction', e instanceof Error ? e.message : 'Try again.');
+          }
+        },
+      },
+    ]);
+  }
+
+  async function feedback(t: Transaction, action: 'normal' | 'change_category' | 'flag_correction' | 'snoozed') {
+    await api.feedback({ item_type: 'anomaly', item_id: String(t.id), action });
+    await load();
+    Alert.alert('Response recorded', 'Your choice is saved as feedback. It does not automatically retrain the model.');
+  }
+
   if (!state) return <Screen><Header title="Transactions" subtitle="Loading your manually entered spending…" /></Screen>;
   const anomalyMap = new Map(state.anomalies.map((x) => [x.transaction_id, x]));
-  return <><Screen><Header eyebrow={`${state.transactions.length} entries`} title="Your transactions" subtitle="Add entries manually. Review signals are designed to be questioned, corrected, or snoozed." />{!showForm ? <Button onPress={() => setShowForm(true)}>＋ Add transaction</Button> : <Card tone="blue"><Label>New transaction</Label><Field label="Amount (RM)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" /><Field label="Merchant description (optional)" value={merchant} onChangeText={setMerchant} placeholder="Campus cafe" /><Label>Category</Label><View style={styles.picker}><Picker selectedValue={category} onValueChange={setCategory}>{categories.map((x) => <Picker.Item key={x} label={x} value={x} />)}</Picker></View><View style={styles.row}><View style={styles.flex}><Label>Income</Label><Muted>Turn on only for money received.</Muted></View><Switch value={income} onValueChange={setIncome} trackColor={{ true: colors.green }} /></View><View style={styles.row}><View style={styles.flex}><Label>Recurring commitment</Label><Muted>Mark rent, bills, or subscriptions you expect again.</Muted></View><Switch value={recurring} onValueChange={setRecurring} trackColor={{ true: colors.blue }} /></View><View style={styles.actions}><Button onPress={add} disabled={busy}>{busy ? 'Saving…' : 'Save entry'}</Button><Button variant="quiet" onPress={() => setShowForm(false)}>Cancel</Button></View></Card>}{state.transactions.map((t) => { const anomaly = anomalyMap.get(t.id); return <Card key={t.id} tone={anomaly?.is_review ? 'gold' : 'default'}><View style={styles.row}><View style={styles.flex}><Text style={styles.merchant}>{t.merchant || t.category}</Text><Muted>{new Date(t.occurred_at).toLocaleDateString()} · {t.category}{t.recurring ? ' · recurring' : ''}</Muted></View><Text style={[styles.amount, t.direction === 'income' && { color: colors.green }]}>{t.direction === 'income' ? '+' : '-'}{money(t.amount)}</Text></View>{anomaly?.is_review ? <View style={styles.review}><Label>Review signal · score {anomaly.anomaly_score.toFixed(2)}</Label><Muted>{anomaly.reason}</Muted><View style={styles.actions}><Button variant="secondary" onPress={() => feedback(t, 'normal')}>This is normal</Button><Button variant="quiet" onPress={() => feedback(t, 'change_category')}>Change category</Button></View><View style={styles.actions}><Button variant="quiet" onPress={() => feedback(t, 'flag_correction')}>Flag correction</Button><Button variant="quiet" onPress={() => feedback(t, 'snoozed')}>Snooze similar</Button></View></View> : null}</Card>; })}</Screen><Navigation /></>;
+
+  return <><Screen>
+    <Header eyebrow={`${state.transactions.length} entries`} title="Your transactions" subtitle="Add entries manually. Swipe an entry left to edit or delete it." />
+    {!showForm ? <Button onPress={() => { setEditing(null); setEntryDate(today()); setShowForm(true); }}>＋ Add transaction</Button> : <Card tone="blue">
+      <Label>{editing ? 'Edit transaction' : 'New transaction'}</Label>
+      <Field label="Amount (RM)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+      <Field label="Date (YYYY-MM-DD)" value={entryDate} onChangeText={setEntryDate} placeholder="2026-10-09" autoCapitalize="none" />
+      <Field label="Merchant description (optional)" value={merchant} onChangeText={setMerchant} placeholder="Campus cafe" />
+      <Label>Category</Label>
+      <View style={styles.picker}><Picker selectedValue={category} onValueChange={setCategory}>{categories.map((x) => <Picker.Item key={x} label={x} value={x} />)}</Picker></View>
+      <View style={styles.row}><View style={styles.flex}><Label>Income</Label><Muted>Turn on only for money received.</Muted></View><Switch value={income} onValueChange={setIncome} trackColor={{ true: colors.green }} /></View>
+      <View style={styles.row}><View style={styles.flex}><Label>Recurring commitment</Label><Muted>Mark rent, bills, or subscriptions you expect again.</Muted></View><Switch value={recurring} onValueChange={setRecurring} trackColor={{ true: colors.blue }} /></View>
+      <View style={styles.actions}><Button onPress={save} disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save entry'}</Button><Button variant="quiet" onPress={resetForm}>Cancel</Button></View>
+    </Card>}
+    {state.transactions.map((t) => <SwipeableTransaction key={t.id} transaction={t} anomaly={anomalyMap.get(t.id)} onEdit={() => openEdit(t)} onDelete={() => remove(t)} onFeedback={(action) => feedback(t, action)} />)}
+  </Screen><Navigation /></>;
 }
 
-const styles = StyleSheet.create({ picker: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden' }, row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm }, flex: { flex: 1, gap: 3 }, actions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }, merchant: { color: colors.navy, fontSize: 16, fontWeight: '800' }, amount: { color: colors.red, fontSize: 16, fontWeight: '900' }, review: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, marginTop: spacing.sm, gap: spacing.sm } });
-
+const styles = StyleSheet.create({
+  picker: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  flex: { flex: 1, gap: 3 },
+  actions: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
+  swipeShell: { borderRadius: 20, overflow: 'hidden', position: 'relative' },
+  entryPanel: { width: '100%' },
+  swipeActions: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 148, flexDirection: 'row' },
+  swipeAction: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  editAction: { backgroundColor: colors.blue },
+  deleteAction: { backgroundColor: colors.redDark },
+  swipeActionText: { color: colors.card, fontWeight: '900', fontSize: 13 },
+  merchant: { color: colors.navy, fontSize: 16, fontWeight: '800' },
+  amount: { color: colors.red, fontSize: 16, fontWeight: '900' },
+  review: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, marginTop: spacing.sm, gap: spacing.sm },
+});
