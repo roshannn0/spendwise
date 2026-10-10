@@ -151,7 +151,7 @@ def app_state(db: Session, user_id: str | None = None) -> dict[str, Any]:
     recommendation_result = None
     budget_status = None
     if budget:
-        forecast_result = forecast(budget, transactions, user.income_amount)
+        forecast_result = forecast(budget, transactions, user.income_amount, history_transactions=all_transactions)
         anomaly_result = anomalies(transactions, budget)
         recommendation_result = recommendation(forecast_result)
         spent = sum(t.amount for t in transactions if t.direction == "expense" and budget.period_start <= t.occurred_at.date() <= budget.period_end)

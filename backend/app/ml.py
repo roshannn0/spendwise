@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import calendar
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -24,8 +26,8 @@ FEATURE_NAMES = [
 ]
 
 
-def _snapshot(budget: Any, transactions: list[Any]) -> dict[str, Any]:
-    today = date.today()
+def _snapshot(budget: Any, transactions: list[Any], as_of: date | None = None) -> dict[str, Any]:
+    today = as_of or date.today()
     start = budget.period_start
     end = budget.period_end
     days_elapsed = max(1, min((today - start).days + 1, (end - start).days + 1))
@@ -65,27 +67,45 @@ def _feature_row(snapshot: dict[str, Any], income_amount: float | None = None) -
     return np.array([[snapshot.get(name, 0.0) if name != "income_amount" else float(income_amount or 0.0) for name in FEATURE_NAMES]])
 
 
-def _synthetic_training_data() -> tuple[np.ndarray, np.ndarray]:
-    rng = np.random.default_rng(42)
+def _period_for_date(day: date, cadence: str) -> tuple[date, date]:
+    if cadence == "weekly":
+        start = day - timedelta(days=day.weekday())
+        return start, start + timedelta(days=6)
+    start = day.replace(day=1)
+    return start, day.replace(day=calendar.monthrange(day.year, day.month)[1])
+
+
+def _actual_training_data(budget: Any, transactions: list[Any], income_amount: float | None) -> tuple[np.ndarray, np.ndarray, int]:
+    """Build supervised examples only from completed periods belonging to this user."""
+    groups: dict[tuple[date, date], list[Any]] = defaultdict(list)
+    cadence = getattr(budget, "cadence", None) or "monthly"
+    for transaction in transactions:
+        if transaction.direction != "expense":
+            continue
+        start, end = _period_for_date(transaction.occurred_at.date(), cadence)
+        if end < budget.period_start:
+            groups[(start, end)].append(transaction)
+
     rows: list[list[float]] = []
     targets: list[float] = []
-    for _ in range(420):
-        budget = float(rng.choice([900, 1200, 1600, 2200]))
-        elapsed = int(rng.integers(4, 28))
-        remaining = int(rng.integers(1, 28))
-        daily = float(rng.uniform(18, 100))
-        spent = daily * elapsed * float(rng.uniform(0.75, 1.25))
-        last3 = daily * float(rng.uniform(1.8, 4.2))
-        last7 = daily * float(rng.uniform(5.0, 9.5))
-        recurring = float(rng.uniform(0, budget * 0.35))
-        share = float(rng.uniform(0.15, 0.7))
-        velocity = daily * float(rng.uniform(0.4, 1.8))
-        income = float(rng.choice([0, 800, 1200, 1800]))
-        row = [elapsed, remaining, budget, spent, spent / budget, last3, last7, daily, recurring, share, velocity, income]
-        target = spent + (daily * remaining * float(rng.uniform(0.75, 1.3))) + recurring * float(rng.uniform(0.05, 0.35))
-        rows.append(row)
-        targets.append(max(0, target))
-    return np.array(rows), np.array(targets)
+    for (start, end), period_transactions in sorted(groups.items()):
+        period_total = sum(float(t.amount) for t in period_transactions)
+        period_budget = SimpleNamespace(
+            period_start=start,
+            period_end=end,
+            monthly_limit=float(budget.monthly_limit),
+            categories=budget.categories or {},
+        )
+        period_days = max(1, (end - start).days + 1)
+        for fraction in (0.25, 0.5, 0.75):
+            cutoff = start + timedelta(days=int((period_days - 1) * fraction))
+            observed = [t for t in period_transactions if t.occurred_at.date() <= cutoff]
+            if not observed:
+                continue
+            snapshot = _snapshot(period_budget, observed, as_of=cutoff)
+            rows.append(_feature_row(snapshot, income_amount)[0].tolist())
+            targets.append(max(period_total, snapshot["spent_to_date"]))
+    return np.asarray(rows, dtype=float), np.asarray(targets, dtype=float), len(groups)
 
 
 def _heuristic_forecast(snapshot: dict[str, Any]) -> float:
@@ -107,15 +127,21 @@ def _evidence(snapshot: dict[str, Any], prediction: float) -> list[dict[str, Any
     return evidence[:4]
 
 
-def forecast(budget: Any, transactions: list[Any], income_amount: float | None) -> dict[str, Any]:
+def forecast(budget: Any, transactions: list[Any], income_amount: float | None, history_transactions: list[Any] | None = None) -> dict[str, Any]:
     snapshot = _snapshot(budget, transactions)
     prediction = _heuristic_forecast(snapshot)
     model_used = "run-rate-baseline"
-    if snapshot["transaction_count"] >= 6:
+    training_periods = 0
+    training_examples = 0
+    history_transactions = history_transactions or transactions
+    if snapshot["transaction_count"] >= 6 and history_transactions:
         try:
             from xgboost import XGBRegressor
 
-            x_train, y_train = _synthetic_training_data()
+            x_train, y_train, training_periods = _actual_training_data(budget, history_transactions, income_amount)
+            training_examples = len(x_train)
+            if training_periods < 2 or training_examples < 6:
+                raise ValueError("Not enough completed user periods for supervised training")
             model = XGBRegressor(
                 objective="reg:squarederror", n_estimators=80, max_depth=4, learning_rate=0.05,
                 subsample=0.8, colsample_bytree=0.8, min_child_weight=3,
@@ -123,7 +149,7 @@ def forecast(budget: Any, transactions: list[Any], income_amount: float | None) 
             )
             model.fit(x_train, y_train, verbose=False)
             prediction = float(max(snapshot["spent_to_date"], model.predict(_feature_row(snapshot, income_amount))[0]))
-            model_used = "xgboost"
+            model_used = "actual-history-xgboost"
         except Exception:
             model_used = "run-rate-baseline"
     reliability = "Early history" if snapshot["transaction_count"] < 6 else ("Building confidence" if snapshot["transaction_count"] < 12 else "Established history")
@@ -144,6 +170,9 @@ def forecast(budget: Any, transactions: list[Any], income_amount: float | None) 
         "evidence": _evidence(snapshot, prediction),
         "explanation": explanation,
         "model_version": f"{settings.model_version}:{model_used}",
+        "training_data_source": "this user's transaction history",
+        "training_periods": training_periods,
+        "training_examples": training_examples,
         "generated_at": datetime.now(timezone.utc),
         "snapshot": snapshot,
     }

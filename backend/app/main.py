@@ -213,9 +213,9 @@ def get_forecast(authorization: Annotated[str | None, Header()] = None, db: Sess
     budget = current_budget(db, user.id)
     if not budget:
         raise HTTPException(404, "No budget exists yet.")
-    transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id)))
-    transactions = active_transactions(budget, transactions)
-    result = forecast(budget, transactions, user.income_amount)
+    all_transactions = list(db.scalars(select(Transaction).where(Transaction.user_id == user.id)))
+    transactions = active_transactions(budget, all_transactions)
+    result = forecast(budget, transactions, user.income_amount, history_transactions=all_transactions)
     result.pop("snapshot", None)
     return result
 

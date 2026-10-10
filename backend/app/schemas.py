@@ -129,6 +129,9 @@ class ForecastRead(BaseModel):
     explanation: str
     model_version: str
     generated_at: datetime
+    training_data_source: str
+    training_periods: int
+    training_examples: int
 
 
 class AnomalyRead(BaseModel):

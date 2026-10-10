@@ -8,7 +8,8 @@ export type Forecast = {
   predicted_end_of_month: number | null; budget_limit: number; budget_difference: number | null;
   budget_status: string; reliability: string; transaction_count: number; days_remaining: number;
   evidence: { label: string; value: string; detail: string }[]; explanation: string;
-  model_version: string; generated_at: string;
+  model_version: string; generated_at: string; training_data_source: string;
+  training_periods: number; training_examples: number;
 };
 export type AppState = {
   budget: { id: number; period_start: string; period_end: string; cadence: 'monthly' | 'weekly'; monthly_limit: number; categories: Record<string, number> } | null;

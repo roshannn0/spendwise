@@ -6,15 +6,24 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: true, shouldShowList: true }),
 });
 
+type PermissionResult = { granted?: boolean; status?: string };
+
+function permissionWasGranted(result: PermissionResult) {
+  return result.granted ?? result.status === 'granted';
+}
+
 export async function prepareNotifications() {
   if (!Device.isDevice) return false;
-  const current = await Notifications.getPermissionsAsync();
-  let status = current.status;
-  if (status !== 'granted') status = (await Notifications.requestPermissionsAsync()).status;
+  const current = await Notifications.getPermissionsAsync() as unknown as PermissionResult;
+  let allowed = permissionWasGranted(current);
+  if (!allowed) {
+    const requested = await Notifications.requestPermissionsAsync() as unknown as PermissionResult;
+    allowed = permissionWasGranted(requested);
+  }
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('budget-attention', { name: 'Budget attention', importance: Notifications.AndroidImportance.DEFAULT });
   }
-  return status === 'granted';
+  return allowed;
 }
 
 export async function notifyAttention(title: string, body: string) {
