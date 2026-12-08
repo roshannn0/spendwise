@@ -12,6 +12,11 @@ class SettingsRead(BaseModel):
     notification_limit: int
     snooze_until: datetime | None
     consent_given: bool
+    timezone: str = "Asia/Kuala_Lumpur"
+    catch_up_reminder_enabled: bool = False
+    catch_up_reminder_day: int = 6
+    catch_up_reminder_hour: int = 18
+    catch_up_reminder_minute: int = 0
 
 
 class SettingsUpdate(BaseModel):
@@ -22,6 +27,11 @@ class SettingsUpdate(BaseModel):
     notification_limit: int | None = Field(default=None, ge=0, le=20)
     snooze_until: datetime | None = None
     consent_given: bool | None = None
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    catch_up_reminder_enabled: bool | None = None
+    catch_up_reminder_day: int | None = Field(default=None, ge=0, le=6)
+    catch_up_reminder_hour: int | None = Field(default=None, ge=0, le=23)
+    catch_up_reminder_minute: int | None = Field(default=None, ge=0, le=59)
 
 
 class BudgetUpdate(BaseModel):
@@ -75,6 +85,8 @@ class BudgetRead(BaseModel):
 
 
 class TransactionCreate(BaseModel):
+    client_entry_id: str | None = Field(default=None, min_length=8, max_length=64)
+    capture_source: Literal["manual", "favorite", "recurring", "catch_up"] = "manual"
     occurred_at: datetime
     amount: float = Field(gt=0)
     direction: Literal["expense", "income"] = "expense"
@@ -101,6 +113,8 @@ class TransactionRead(BaseModel):
     category: str
     recurring: bool
     correction_state: str
+    client_entry_id: str | None = None
+    capture_source: str = "manual"
 
 
 class FeedbackCreate(BaseModel):
@@ -126,12 +140,16 @@ class ForecastRead(BaseModel):
     transaction_count: int
     days_remaining: int
     evidence: list[dict[str, Any]]
+    feature_attribution: list[dict[str, Any]]
+    explanation_method: str
     explanation: str
     model_version: str
+    forecast_status: str
     generated_at: datetime
     training_data_source: str
     training_periods: int
     training_examples: int
+    model_comparison: list[dict[str, Any]]
 
 
 class AnomalyRead(BaseModel):
@@ -176,3 +194,50 @@ class AppState(BaseModel):
     settings: SettingsRead
     trajectory: list[TrajectoryPoint]
     gamification: GamificationRead
+
+
+class FavoriteCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    amount: float | None = Field(default=None, gt=0)
+    category: str = Field(min_length=1, max_length=64)
+    merchant: str = Field(default="", max_length=120)
+    direction: Literal["expense", "income"] = "expense"
+    sort_order: int = Field(default=0, ge=0)
+
+
+class RecurringScheduleCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    amount: float = Field(gt=0)
+    category: str = Field(min_length=1, max_length=64)
+    merchant: str = Field(default="", max_length=120)
+    cadence: Literal["weekly", "monthly"]
+    due_day: int = Field(ge=1, le=31)
+    next_due_date: date
+    timezone: str = Field(default="Asia/Kuala_Lumpur", max_length=64)
+
+
+class RecurringScheduleUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    amount: float = Field(gt=0)
+    category: str = Field(min_length=1, max_length=64)
+    merchant: str = Field(default="", max_length=120)
+    cadence: Literal["weekly", "monthly"]
+    due_day: int = Field(ge=1, le=31)
+    next_due_date: date
+    timezone: str = Field(default="Asia/Kuala_Lumpur", max_length=64)
+    active: bool = True
+
+
+class RecurringConfirm(BaseModel):
+    amount: float | None = Field(default=None, gt=0)
+    occurred_on: date | None = None
+
+
+class CatchUpReviewCreate(BaseModel):
+    week_start: date
+    status: Literal["complete", "uncertain", "no_spending"]
+    no_spending_days: list[date] = Field(default_factory=list, max_length=7)
+
+
+class CatchUpBatchCreate(BaseModel):
+    entries: list[TransactionCreate] = Field(min_length=1, max_length=30)

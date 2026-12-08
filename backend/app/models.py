@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -20,6 +20,11 @@ class AppUser(Base):
     notification_limit: Mapped[int] = mapped_column(Integer, default=3)
     snooze_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consent_given: Mapped[bool] = mapped_column(Boolean, default=False)
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kuala_Lumpur", server_default="Asia/Kuala_Lumpur")
+    catch_up_reminder_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    catch_up_reminder_day: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
+    catch_up_reminder_hour: Mapped[int] = mapped_column(Integer, default=18, server_default="18")
+    catch_up_reminder_minute: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
 
     budgets: Mapped[list["Budget"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -53,6 +58,7 @@ class Budget(Base):
 
 class Transaction(Base):
     __tablename__ = "transactions"
+    __table_args__ = (UniqueConstraint("user_id", "client_entry_id", name="uq_transaction_user_client_entry"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
@@ -64,6 +70,8 @@ class Transaction(Base):
     category: Mapped[str] = mapped_column(String(64))
     recurring: Mapped[bool] = mapped_column(Boolean, default=False)
     correction_state: Mapped[str] = mapped_column(String(32), default="unreviewed")
+    client_entry_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    capture_source: Mapped[str] = mapped_column(String(32), default="manual", server_default="manual")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
 
     user: Mapped[AppUser] = relationship(back_populates="transactions")
@@ -79,3 +87,62 @@ class Feedback(Base):
     action: Mapped[str] = mapped_column(String(64))
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_favorite_user_name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    category: Mapped[str] = mapped_column(String(64))
+    merchant: Mapped[str] = mapped_column(String(120), default="")
+    direction: Mapped[str] = mapped_column(String(16), default="expense")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class RecurringSchedule(Base):
+    __tablename__ = "recurring_schedules"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    amount: Mapped[float] = mapped_column(Float)
+    category: Mapped[str] = mapped_column(String(64))
+    merchant: Mapped[str] = mapped_column(String(120), default="")
+    cadence: Mapped[str] = mapped_column(String(16))
+    due_day: Mapped[int] = mapped_column(Integer)
+    next_due_date: Mapped[date] = mapped_column(Date)
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kuala_Lumpur")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    preferred_weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class RecurringOccurrence(Base):
+    __tablename__ = "recurring_occurrences"
+    __table_args__ = (UniqueConstraint("schedule_id", "due_date", name="uq_occurrence_schedule_date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    schedule_id: Mapped[int] = mapped_column(ForeignKey("recurring_schedules.id", ondelete="CASCADE"), index=True)
+    due_date: Mapped[date] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(String(16), default="due")
+    client_entry_id: Mapped[str] = mapped_column(String(64), unique=True)
+    transaction_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class CatchUpReview(Base):
+    __tablename__ = "catch_up_reviews"
+    __table_args__ = (UniqueConstraint("user_id", "week_start", name="uq_catchup_user_week"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    week_start: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(24))
+    no_spending_days: Mapped[list[str]] = mapped_column(JSON, default=list)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    needs_reconfirm: Mapped[bool] = mapped_column(Boolean, default=False)

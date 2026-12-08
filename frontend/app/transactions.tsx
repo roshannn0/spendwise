@@ -1,7 +1,9 @@
 import { Picker } from '@react-native-picker/picker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, PanResponder, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Button } from '../src/components/Button';
+import { RecurringCard } from '../src/components/RecurringCard';
 import { Field } from '../src/components/Field';
 import { Navigation } from '../src/components/Navigation';
 import { Card, Header, Label, Muted, Screen } from '../src/components/Screen';
@@ -12,7 +14,7 @@ import type { AppState, Transaction } from '../src/lib/types';
 
 const categories = ['Food', 'Transport', 'Housing', 'Study', 'Bills', 'Health', 'Other'];
 const money = (value: number) => `RM${value.toFixed(2)}`;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const value = new Date(); return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`; };
 
 function SwipeableTransaction({
   transaction,
@@ -61,7 +63,7 @@ function SwipeableTransaction({
     <Animated.View {...responder.panHandlers} style={{ transform: [{ translateX }] }}>
       <Pressable onPress={() => { if (openRef.current) settle(false); }} style={styles.entryPanel}>
       <Card key={transaction.id} tone={anomaly?.is_review ? 'gold' : 'default'}>
-        <View style={styles.row}><View style={styles.flex}><Text style={styles.merchant}>{transaction.merchant || transaction.category}</Text><Muted>{new Date(transaction.occurred_at).toLocaleDateString()} · {transaction.category}{transaction.recurring ? ' · recurring' : ''}</Muted></View><Text style={[styles.amount, transaction.direction === 'income' && { color: colors.green }]}>{transaction.direction === 'income' ? '+' : '-'}{money(transaction.amount)}</Text></View>
+        <View style={styles.row}><View style={styles.flex}><Text style={styles.merchant}>{transaction.merchant || transaction.category}</Text><Muted>{new Date(transaction.occurred_at).toLocaleDateString()} · {transaction.category}{transaction.recurring ? ' · recurring' : ''}{transaction.sync_status ? ' · saved on phone, waiting to sync' : ''}</Muted></View><Text style={[styles.amount, transaction.direction === 'income' && { color: colors.green }]}>{transaction.direction === 'income' ? '+' : '-'}{money(transaction.amount)}</Text></View>
         {anomaly?.is_review ? <View style={styles.review}><Label>Review signal · score {anomaly.anomaly_score.toFixed(2)}</Label><Muted>{anomaly.reason}</Muted><View style={styles.actions}><Button variant="secondary" onPress={() => onFeedback('normal')}>This is normal</Button><Button variant="quiet" onPress={() => onFeedback('change_category')}>Change category</Button></View><View style={styles.actions}><Button variant="quiet" onPress={() => onFeedback('flag_correction')}>Flag correction</Button><Button variant="quiet" onPress={() => onFeedback('snoozed')}>Snooze similar</Button></View></View> : null}
       </Card>
       </Pressable>
@@ -80,6 +82,7 @@ export default function Transactions() {
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const saveBusy = useRef(false);
 
   async function load() {
     try {
@@ -89,7 +92,7 @@ export default function Transactions() {
     }
   }
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { void (async () => { const cached = await api.cachedState(); if (cached) setState(cached); await load(); })(); }, []);
 
   function resetForm() {
     setAmount('');
@@ -114,11 +117,14 @@ export default function Transactions() {
   }
 
   async function save() {
+    if (saveBusy.current) return;
     const numeric = Number(amount);
-    if (!numeric || numeric <= 0) return Alert.alert('Enter an amount', 'The amount must be greater than zero.');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate) || Number.isNaN(new Date(`${entryDate}T12:00:00`).getTime())) {
+    if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !numeric || numeric <= 0 || numeric > 1_000_000_000) return Alert.alert('Enter an amount', 'Use an amount greater than zero with up to two decimal places.');
+    const dateCheck = new Date(`${entryDate}T12:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate) || Number.isNaN(dateCheck.getTime()) || dateCheck.toISOString().slice(0, 10) !== entryDate) {
       return Alert.alert('Enter a valid date', 'Use the format YYYY-MM-DD, for example 2026-10-09.');
     }
+    saveBusy.current = true;
     setBusy(true);
     try {
       const payload = { occurred_at: `${entryDate}T12:00:00.000Z`, amount: numeric, direction: income ? 'income' : 'expense', merchant, category, recurring };
@@ -127,10 +133,19 @@ export default function Transactions() {
       setState(next);
       resetForm();
       const anomaly = next.anomalies.find((x) => x.transaction_id === saved.id && x.is_review);
-      if (anomaly && next.settings.notifications_enabled) await notifyAttention('Review a recent transaction', anomaly.reason);
+      if (anomaly && next.settings.notifications_enabled && next.budget) {
+        const periodKey = `${next.budget.id}:${next.budget.period_start}`;
+        const countKey = `spendwise.attention_count:${periodKey}`;
+        const notificationCount = Number(await AsyncStorage.getItem(countKey) ?? '0');
+        if (notificationCount < Math.max(0, next.settings.notification_limit)) {
+          const sent = await notifyAttention('Review a recent transaction', anomaly.reason);
+          if (sent) await AsyncStorage.setItem(countKey, String(notificationCount + 1));
+        }
+      }
     } catch (e) {
       Alert.alert(editing ? 'Could not update transaction' : 'Could not save transaction', e instanceof Error ? e.message : 'Try again.');
     } finally {
+      saveBusy.current = false;
       setBusy(false);
     }
   }
@@ -175,6 +190,7 @@ export default function Transactions() {
       <View style={styles.row}><View style={styles.flex}><Label>Recurring commitment</Label><Muted>Mark rent, bills, or subscriptions you expect again.</Muted></View><Switch value={recurring} onValueChange={setRecurring} trackColor={{ true: colors.blue }} /></View>
       <View style={styles.actions}><Button onPress={save} disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save entry'}</Button><Button variant="quiet" onPress={resetForm}>Cancel</Button></View>
     </Card>}
+    <RecurringCard onChanged={load} timezone={state.settings.timezone} />
     {state.transactions.map((t) => <SwipeableTransaction key={t.id} transaction={t} anomaly={anomalyMap.get(t.id)} onEdit={() => openEdit(t)} onDelete={() => remove(t)} onFeedback={(action) => feedback(t, action)} />)}
   </Screen><Navigation /></>;
 }

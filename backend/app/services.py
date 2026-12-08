@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .ml import anomalies, forecast, recommendation
-from .models import AppUser, Budget, Feedback, Transaction
+from .models import AppUser, Budget, CatchUpReview, Favorite, Feedback, RecurringOccurrence, RecurringSchedule, Transaction
 
 DEFAULT_CATEGORIES = {"Food": 350, "Transport": 180, "Housing": 600, "Study": 150, "Bills": 180, "Health": 100, "Other": 140}
 
@@ -62,7 +62,7 @@ def refresh_budget_period(db: Session, budget: Budget) -> Budget:
 
 
 def transaction_read(t: Transaction) -> dict[str, Any]:
-    return {"id": t.id, "occurred_at": t.occurred_at, "amount": t.amount, "direction": t.direction, "merchant": t.merchant, "category": t.category, "recurring": t.recurring, "correction_state": t.correction_state}
+    return {"id": t.id, "occurred_at": t.occurred_at, "amount": t.amount, "direction": t.direction, "merchant": t.merchant, "category": t.category, "recurring": t.recurring, "correction_state": t.correction_state, "client_entry_id": t.client_entry_id, "capture_source": t.capture_source}
 
 
 def budget_read(b: Budget) -> dict[str, Any]:
@@ -70,7 +70,7 @@ def budget_read(b: Budget) -> dict[str, Any]:
 
 
 def settings_read(user: AppUser) -> dict[str, Any]:
-    return {"display_name": user.display_name, "income_cadence": user.income_cadence, "income_amount": user.income_amount, "notifications_enabled": user.notifications_enabled, "notification_limit": user.notification_limit, "snooze_until": user.snooze_until, "consent_given": user.consent_given}
+    return {"display_name": user.display_name, "income_cadence": user.income_cadence, "income_amount": user.income_amount, "notifications_enabled": user.notifications_enabled, "notification_limit": user.notification_limit, "snooze_until": user.snooze_until, "consent_given": user.consent_given, "timezone": user.timezone, "catch_up_reminder_enabled": user.catch_up_reminder_enabled, "catch_up_reminder_day": user.catch_up_reminder_day, "catch_up_reminder_hour": user.catch_up_reminder_hour, "catch_up_reminder_minute": user.catch_up_reminder_minute}
 
 
 def seed_demo(db: Session) -> None:
@@ -154,6 +154,12 @@ def app_state(db: Session, user_id: str | None = None) -> dict[str, Any]:
         forecast_result = forecast(budget, transactions, user.income_amount, history_transactions=all_transactions)
         anomaly_result = anomalies(transactions, budget)
         recommendation_result = recommendation(forecast_result)
+        if recommendation_result and user.snooze_until:
+            snooze_until = user.snooze_until
+            if snooze_until.tzinfo is None:
+                snooze_until = snooze_until.replace(tzinfo=timezone.utc)
+            if snooze_until > datetime.now(timezone.utc):
+                recommendation_result = None
         spent = sum(t.amount for t in transactions if t.direction == "expense" and budget.period_start <= t.occurred_at.date() <= budget.period_end)
         budget_status = {"spent_to_date": round(spent, 2), "remaining_budget": round(budget.monthly_limit - spent, 2), "percent_used": round(spent / max(1, budget.monthly_limit) * 100, 1), "status": forecast_result["budget_status"]}
     predicted_total = forecast_result.get("predicted_end_of_month") if forecast_result else None
@@ -163,6 +169,11 @@ def app_state(db: Session, user_id: str | None = None) -> dict[str, Any]:
 def clear_user_data(db: Session, user_id: str | None = None) -> None:
     user_id = user_id or settings.demo_user_id
     db.execute(delete(Feedback).where(Feedback.user_id == user_id))
+    schedule_ids = select(RecurringSchedule.id).where(RecurringSchedule.user_id == user_id)
+    db.execute(delete(RecurringOccurrence).where(RecurringOccurrence.schedule_id.in_(schedule_ids)))
+    db.execute(delete(RecurringSchedule).where(RecurringSchedule.user_id == user_id))
+    db.execute(delete(Favorite).where(Favorite.user_id == user_id))
+    db.execute(delete(CatchUpReview).where(CatchUpReview.user_id == user_id))
     db.execute(delete(Transaction).where(Transaction.user_id == user_id))
     db.execute(delete(Budget).where(Budget.user_id == user_id))
     user = get_user(db, user_id)
